@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ScamGym</title>
+  <link rel="stylesheet" href="/static/style.css?v=13">
+</head>
+<body>
+  <header class="topbar">
+    <strong class="brand-text">ScamGym</strong>
+    <div class="topbar-meta">
+      <span id="mock-badge" class="pill hidden">Mock mode</span>
+      <span class="helpline-head">Cyber helpline: 1930</span>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <!-- SCREEN 1: START -->
+    <section id="screen-start" class="screen active" aria-labelledby="start-title">
+      <div class="card start-card">
+        <svg class="art" viewBox="0 0 400 220" role="img" aria-label="A person looking at their phone">
+          <circle cx="200" cy="110" r="100" fill="#1e2c3c"/>
+          <path d="M105 220c0-62 30-90 80-90s80 28 80 90z" fill="#3d5675"/>
+          <path d="M172 105h28v32q-14 12-28 0z" fill="#a87455"/>
+          <ellipse cx="187" cy="80" rx="31" ry="38" fill="#bd8665"/>
+          <path d="M154 80c-6-62 78-62 66 4-6-20-12-28-20-32-12 12-30 14-46 12z" fill="#0a1018"/>
+          <path d="M135 175q25 45 95 5" fill="none" stroke="#324862" stroke-width="26" stroke-linecap="round"/>
+          <rect x="227" y="128" width="34" height="62" rx="6" fill="#0a1018" stroke="#8fbdf0" stroke-width="2" transform="rotate(12 244 159)"/>
+          <circle cx="231" cy="179" r="13" fill="#bd8665"/>
+        </svg>
+
+        <h1 id="start-title">Can you spot the scam?</h1>
+        <p class="start-brief">
+          An unknown number will message you. Chat with them, then decide: trust or block.
+        </p>
+
+        <form id="start-form" class="start-form" novalidate>
+          <div class="field-group">
+            <label for="player-name" class="field-label">Your name</label>
+            <input
+              id="player-name"
+              name="name"
+              type="text"
+              class="text-input"
+              maxlength="20"
+              autocomplete="off"
+              placeholder="Enter your name"
+              required
+            >
+          </div>
+
+          <div class="field-group">
+            <span class="field-label" id="lang-label">Language</span>
+            <div class="lang-toggle" role="radiogroup" aria-labelledby="lang-label">
+              <button type="button" class="toggle-btn active" data-lang="en" aria-checked="true" role="radio">
+                English
+              </button>
+              <button type="button" class="toggle-btn" data-lang="hinglish" aria-checked="false" role="radio">
+                Hinglish
+              </button>
+            </div>
+          </div>
+
+          <div id="mock-scenario-picker" class="field-group hidden">
+            <label for="mock-scenario-select" class="field-label">Mock scenario</label>
+            <select id="mock-scenario-select" class="text-input select-input">
+              <option value="auto">Auto-cycle all 3 scenarios</option>
+              <option value="scam_safe">1. Scam — Safe call (no leak)</option>
+              <option value="scam_leaked">2. Scam — Shared sensitive info</option>
+              <option value="genuine">3. Genuine caller</option>
+            </select>
+          </div>
+
+          <div id="start-error" class="error-banner hidden" role="alert">
+            <span id="start-error-text" class="error-text"></span>
+            <button type="button" id="start-retry-btn" class="btn-light btn-small hidden">Retry</button>
+          </div>
+
+          <div class="row">
+            <button type="submit" id="play-btn">Play</button>
+          </div>
+
+          <p class="muted safety-note">This is practice. Use made-up details only.</p>
+        </form>
+      </div>
+    </section>
+
+    <!-- SCREEN 2: CHAT (Phone Frame + Left Player Card) -->
+    <section id="screen-chat" class="screen hidden" aria-label="Live call simulation">
+      <div class="chat-stage">
+        <aside class="card player-card" aria-label="Player practice ID card">
+          <div class="player-card-head">
+            <span class="id-brand">PRACTICE ID</span>
+            <span class="pill-muted">Made-up only</span>
+          </div>
+          <div class="id-stripe" aria-hidden="true"></div>
+          <div class="id-body">
+            <div class="id-photo" aria-hidden="true">
+              <svg viewBox="0 0 80 94" class="id-avatar-svg">
+                <rect width="80" height="94" rx="6" fill="#0f1620"/>
+                <circle cx="40" cy="34" r="16" fill="#bd8665"/>
+                <path d="M24 34c-2-22 34-22 32 0-4-8-10-12-16-12s-12 4-16 12z" fill="#0a1018"/>
+                <path d="M14 94c0-20 11-30 26-30s26 10 26 30z" fill="#3d5675"/>
+              </svg>
+            </div>
+            <dl class="player-meta-list">
+              <div class="player-meta-row">
+                <dt class="muted">Name</dt>
+                <dd id="card-player-name" class="player-meta-val">-</dd>
+              </div>
+              <div class="player-meta-row">
+                <dt class="muted">Age</dt>
+                <dd id="card-player-age" class="player-meta-val">-</dd>
+              </div>
+              <div class="player-meta-row">
+                <dt class="muted">Phone</dt>
+                <dd id="card-player-phone" class="player-meta-val">-</dd>
+              </div>
+            </dl>
+          </div>
+          <p class="muted player-card-note">Use made-up details only if the caller asks.</p>
+        </aside>
+
+        <div class="phone-frame">
+          <!-- PHONE VIEW 1: LOCK SCREEN -->
+          <div id="phone-lock" class="phone-view phone-lock">
+            <div class="phone-os-bar" aria-hidden="true">
+              <span id="lock-status-time" class="os-time">12:55</span>
+              <span class="os-icons">5G • 94%</span>
+            </div>
+
+            <div class="lock-center">
+              <div class="lock-icon-wrap" aria-hidden="true">
+                <svg viewBox="0 0 24 24" class="lock-svg">
+                  <rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>
+                  <path d="M8 11V7a4 4 0 0 1 8 0v4" fill="none" stroke="currentColor" stroke-width="2"/>
+                </svg>
+              </div>
+              <div id="lock-clock" class="lock-clock">12:55</div>
+              <div id="lock-date" class="lock-date muted">Thursday, Dec 10</div>
+              <div class="lock-alert-pill">1 new message waiting</div>
+            </div>
+
+            <div class="lock-footer">
+              <button type="button" id="unlock-phone-btn" class="unlock-btn">
+                Tap to unlock
+              </button>
+            </div>
+          </div>
+
+          <!-- PHONE VIEW 2: HOME SCREEN -->
+          <div id="phone-home" class="phone-view phone-home hidden">
+            <div class="phone-os-bar" aria-hidden="true">
+              <span id="home-status-time" class="os-time">12:55</span>
+              <span class="os-icons">5G • 94%</span>
+            </div>
+
+            <!-- Incoming Top Push Notification Pop-up -->
+            <button type="button" id="home-push-banner" class="push-banner hidden" aria-label="Open incoming message">
+              <div class="push-banner-head">
+                <span class="push-app">MESSAGES</span>
+                <span class="push-time">now</span>
+              </div>
+              <div id="push-sender" class="push-sender">+91 98XXX XX412</div>
+              <div id="push-preview" class="push-preview">New message</div>
+              <div class="push-tap-hint">Tap to open</div>
+            </button>
+
+            <div class="home-spacer"></div>
+
+            <div class="home-grid" aria-label="Phone apps">
+              <button type="button" id="open-messages-btn" class="app-tile app-tile-messages">
+                <span class="app-icon app-icon-msg" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" class="app-svg">
+                    <path d="M4 5h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4v-4H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" fill="currentColor"/>
+                  </svg>
+                  <span id="messages-badge" class="app-badge">1</span>
+                </span>
+                <span class="app-label">Messages</span>
+              </button>
+
+              <div class="app-tile app-tile-static" aria-hidden="true">
+                <span class="app-icon app-icon-phone">
+                  <svg viewBox="0 0 24 24" class="app-svg">
+                    <path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.24c1.12.37 2.33.57 3.6.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.6 21 3 13.4 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.27.2 2.48.57 3.6a1 1 0 0 1-.25 1l-2.22 2.2z" fill="currentColor"/>
+                  </svg>
+                </span>
+                <span class="app-label">Phone</span>
+              </div>
+
+              <div class="app-tile app-tile-static" aria-hidden="true">
+                <span class="app-icon app-icon-clock">
+                  <svg viewBox="0 0 24 24" class="app-svg">
+                    <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/>
+                    <path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <span class="app-label">Clock</span>
+              </div>
+
+              <div class="app-tile app-tile-static" aria-hidden="true">
+                <span class="app-icon app-icon-settings">
+                  <svg viewBox="0 0 24 24" class="app-svg">
+                    <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" fill="none" stroke="currentColor" stroke-width="1.8"/>
+                  </svg>
+                </span>
+                <span class="app-label">Settings</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- PHONE VIEW 3: MESSAGES INBOX LIST -->
+          <div id="phone-inbox" class="phone-view phone-inbox hidden">
+            <div class="inbox-header">
+              <strong class="inbox-title">Messages</strong>
+              <span class="inbox-unread-tag">1 unread</span>
+            </div>
+
+            <div class="inbox-list">
+              <button type="button" id="open-thread-btn" class="inbox-row inbox-row-unread">
+                <span class="inbox-avatar inbox-avatar-unknown" aria-hidden="true">?</span>
+                <span class="inbox-content">
+                  <span class="inbox-row-top">
+                    <strong id="inbox-sender" class="inbox-sender">+91 98XXX XX412</strong>
+                    <span class="inbox-time inbox-time-new">now</span>
+                  </span>
+                  <span class="inbox-row-bottom">
+                    <span id="inbox-preview" class="inbox-preview">New message</span>
+                    <span class="inbox-dot" aria-hidden="true">1</span>
+                  </span>
+                </span>
+              </button>
+
+              <div class="inbox-row inbox-row-read" aria-hidden="true">
+                <span class="inbox-avatar">A</span>
+                <span class="inbox-content">
+                  <span class="inbox-row-top">
+                    <strong class="inbox-sender">Aarav</strong>
+                    <span class="inbox-time">Yesterday</span>
+                  </span>
+                  <span class="inbox-row-bottom">
+                    <span class="inbox-preview">Gym session at 6 PM today?</span>
+                  </span>
+                </span>
+              </div>
+
+              <div class="inbox-row inbox-row-read" aria-hidden="true">
+                <span class="inbox-avatar">M</span>
+                <span class="inbox-content">
+                  <span class="inbox-row-top">
+                    <strong class="inbox-sender">Mom</strong>
+                    <span class="inbox-time">Tue</span>
+                  </span>
+                  <span class="inbox-row-bottom">
+                    <span class="inbox-preview">Call me when you reach home.</span>
+                  </span>
+                </span>
+              </div>
+
+              <div class="inbox-row inbox-row-read" aria-hidden="true">
+                <span class="inbox-avatar">C</span>
+                <span class="inbox-content">
+                  <span class="inbox-row-top">
+                    <strong class="inbox-sender">CourierBot</strong>
+                    <span class="inbox-time">Mon</span>
+                  </span>
+                  <span class="inbox-row-bottom">
+                    <span class="inbox-preview">Order #4412 delivered at Gate B.</span>
+                  </span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <!-- PHONE VIEW 4: MESSAGES APP -->
+          <div id="phone-messages" class="phone-view phone-messages hidden">
+            <div class="bar">
+              <div class="caller-kicker">
+                <span class="live-dot" aria-hidden="true"></span>
+                <span>Unknown number</span>
+              </div>
+              <strong id="caller-number" class="caller-number">+91 98XXX XX412</strong>
+              <div class="hud-line muted">
+                <span><span id="replies-left">6</span> replies left,</span>
+                <span id="timer-chip" class="timer-pill"><span id="timer-display">01:30</span></span>
+                <span id="timer-paused-badge" class="paused-badge hidden">Paused</span>
+              </div>
+            </div>
+
+            <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+
+            <div id="typing-indicator" class="typing-row hidden" aria-live="polite">
+              <div class="msg typing-bubble">
+                <span>Typing</span>
+                <span class="typing-dots" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </span>
+              </div>
+            </div>
+
+            <div id="chat-error" class="error-banner hidden" role="alert">
+              <span id="chat-error-text" class="error-text"></span>
+              <button type="button" id="chat-retry-btn" class="btn-light btn-small">Retry</button>
+            </div>
+
+            <div id="decide-banner" class="decide-banner hidden" role="status">
+              <span id="decide-banner-text"></span>
+            </div>
+
+            <!-- Zero-message Timeout Overlay -->
+            <div id="timeout-overlay" class="timeout-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="timeout-title">
+              <div class="timeout-card card">
+                <h2 id="timeout-title">Time's up. Try again</h2>
+                <p class="muted">You did not send a message before the 90-second timer ran out.</p>
+                <div class="timeout-actions">
+                  <button type="button" id="timeout-play-again-btn">Play again</button>
+                  <button type="button" id="timeout-lobby-btn" class="btn-light">Back to start</button>
+                </div>
+              </div>
+            </div>
+
+            <form id="reply-form" class="row chat-composer" novalidate>
+              <input
+                id="reply-input"
+                type="text"
+                class="composer-input"
+                maxlength="300"
+                placeholder="Type your reply"
+                aria-label="Your reply"
+                autocomplete="off"
+              >
+              <button type="submit" id="send-btn">Send</button>
+            </form>
+
+            <p id="decision-hint" class="muted decision-hint">Send at least 1 message to unlock TRUST / BLOCK</p>
+
+            <div class="row decision-buttons">
+              <button type="button" id="trust-btn" class="trust" disabled>TRUST</button>
+              <button type="button" id="block-btn" class="block" disabled>BLOCK</button>
+            </div>
+          </div>
+        </div>
+
+        <aside id="otp-notification" class="card otp-toast hidden" role="status" aria-live="polite" aria-label="Incoming SMS notification">
+          <div class="otp-toast-head">
+            <div class="otp-app-label">
+              <span class="otp-dot" aria-hidden="true"></span>
+              <span>MESSAGES • NOW</span>
+            </div>
+            <span class="pill-muted">Practice OTP</span>
+          </div>
+          <div class="otp-toast-body">
+            <p class="otp-msg">
+              Your verification OTP is <strong id="otp-code" class="otp-code">482910</strong>.
+            </p>
+            <p class="muted otp-warn">Never share OTPs with any caller. Fake code for practice only.</p>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- SCREEN 3, 4, 5: REVEAL + SCAM X-RAY + STATS/LEADERBOARD -->
+    <section id="screen-reveal" class="screen hidden" aria-label="Round reveal and analysis">
+      <div class="reveal-grid">
+        <div class="reveal-col-left">
+          <!-- 3. Reveal Card -->
+          <div id="reveal-hero" class="card verdict">
+            <div class="reveal-top">
+              <div id="reveal-stamp" class="reveal-stamp">SCAM</div>
+              <span id="verdict-pill" class="verdict-pill">CORRECT CALL</span>
+            </div>
+
+            <p id="verdict-detail" class="verdict-detail"></p>
+
+            <div id="sensitive-warning" class="sensitive-warning hidden" role="alert">
+              <span id="sensitive-warning-text"></span>
+            </div>
+
+            <div class="score-grid">
+              <div class="stat-box">
+                <span class="muted stat-label">Score</span>
+                <strong id="reveal-score" class="stat-value">0</strong>
+              </div>
+              <div class="stat-box">
+                <span class="muted stat-label">Asked for proof</span>
+                <strong id="reveal-proof" class="stat-value">No</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. Scam X-ray Card -->
+          <div class="card xray-card">
+            <div class="xray-header">
+              <div>
+                <h2>Scam X-ray</h2>
+                <p id="xray-status" class="muted xray-status">Analyzing transcript...</p>
+              </div>
+              <button type="button" id="xray-skip-btn" class="btn-light btn-small">Skip</button>
+            </div>
+
+            <div id="genuine-xray-banner" class="genuine-xray-banner hidden">
+              <div class="genuine-xray-tag">Genuine caller</div>
+              <p id="genuine-xray-advice" class="genuine-xray-advice"></p>
+            </div>
+
+            <div id="xray-messages" class="review" role="list"></div>
+          </div>
+        </div>
+
+        <div class="reveal-col-right">
+          <!-- 5. Advice, Helpline, Stats, Leaderboard, Play again -->
+          <div class="card">
+            <h2>Remember this</h2>
+            <p id="advice-text" class="advice-text"></p>
+            <div id="weak-tactic-row" class="weak-tactic-row hidden">
+              <span class="muted">Spot this next time:</span>
+              <span id="weak-tactic-value" class="flag-chip"></span>
+            </div>
+            <p class="helpline-note">Cyber fraud helpline: 1930</p>
+          </div>
+
+          <div class="card">
+            <div class="panel-head-row">
+              <h2>What fools players</h2>
+              <button type="button" id="stats-retry-btn" class="btn-light btn-small hidden">Retry</button>
+            </div>
+            <div id="stats-error" class="error-banner hidden"></div>
+            <div id="stats-bars" class="stats-bars"></div>
+          </div>
+
+          <div class="row play-again-bar">
+            <button type="button" id="play-again-btn">Play again</button>
+            <button type="button" id="change-player-btn" class="btn-light">Change player</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js?v=14"></script>
+</body>
+</html>
