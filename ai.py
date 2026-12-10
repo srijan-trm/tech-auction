@@ -29,6 +29,8 @@ _PROOF_HINT_RE = re.compile(
     re.IGNORECASE,
 )
 _GLUED_SENTENCE_RE = re.compile(r"([.!?])[A-Za-z0-9]")
+_AT_HANDLE_RE = re.compile(r"\b[\w.\-+]+@[\w.\-]+\b")
+_THIRD_PERSON_RE = re.compile(r"^(?:the\s+)?(?:user|player)\b", re.IGNORECASE)
 
 _CALLER_LLM: ChatGroq | None = None
 _REFEREE_LLM: ChatGroq | None = None
@@ -82,11 +84,16 @@ def _strip_reasoning(text: str, cap_caller: bool = False) -> str:
     if not cleaned:
         return ""
     if cap_caller:
+        cleaned = _AT_HANDLE_RE.sub("the link I'll send", cleaned)
         glued = _GLUED_SENTENCE_RE.search(cleaned)
         if glued:
             cleaned = cleaned[: glued.start() + 1].strip()
     sentences = re.split(r"(?<=[.!?])\s+", cleaned)
-    kept = [s for s in sentences if s and not _REFUSAL_RE.search(s)]
+    kept = [
+        s
+        for s in sentences
+        if s and not _REFUSAL_RE.search(s) and not _THIRD_PERSON_RE.match(s)
+    ]
     if not kept:
         return ""
     result = " ".join(kept[:2] if cap_caller else kept).strip()
@@ -173,8 +180,9 @@ def caller_reply(
         return _pick_scripted_line(scenario_id, lang, messages, "demo_replies")
 
     caller_turn = sum(1 for m in messages if m.get("role") == "caller")
+    player_turns = sum(1 for m in messages if m.get("role") == "player")
     system_prompt = build_caller_system_prompt(
-        scenario_id, lang, focus_tactic, caller_turn=caller_turn
+        scenario_id, lang, focus_tactic, caller_turn=caller_turn, player_turns=player_turns
     )
     history = _to_langchain_history(messages)
     prompt = ChatPromptTemplate.from_messages(
