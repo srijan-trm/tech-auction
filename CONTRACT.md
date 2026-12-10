@@ -28,12 +28,13 @@ DEMO_MODE=0
 pick_scenario(exclude: str | None = None) -> str
 opening_line(scenario_id: str, language: str) -> dict      # {"caller_name": str, "first_message": str}
 caller_reply(scenario_id: str, language: str, messages: list[dict], focus_tactic: str | None = None) -> str
+detect_leak(scenario_id: str, text: str) -> dict | None   # {"type": str, "loss_text": str} on scam leak
 referee(scenario_id: str, messages: list[dict], choice: str) -> dict
 
 messages: [{"role": "caller" | "player", "text": str}]
 language: "en" | "hinglish"
 choice:   "trust" | "block"
-Scenarios: bank_scam, job_scam, delivery_genuine, bank_genuine
+Scenarios: bank_scam, job_scam, courier_customs_scam, electricity_scam, prize_scam, delivery_genuine, bank_genuine, electricity_genuine
 caller_name is a masked number such as "+91 98XXX XX412" for every scenario, so it gives nothing away.
 
 ## referee() returns
@@ -67,7 +68,7 @@ POST /start      {"name": str, "language": str}
   -> {"session_id", "caller_name", "first_message", "max_replies": 6}
     first_message is stored as messages[0] with role "caller", so message_index 0 is always the caller's opening line.
 POST /reply      {"session_id", "message"}
-  -> {"reply", "replies_used", "must_decide"}      # must_decide true on the 6th reply
+  -> {"reply", "replies_used", "must_decide", "game_over", "leak"}      # must_decide true on 6th reply; if game_over is true, also includes "result" and reply is null
 POST /result     {"session_id", "choice"}
   -> everything from referee() plus {"rank", "messages"}
   rank = 1 + the number of names whose best score is higher than this game's score.

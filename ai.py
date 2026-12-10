@@ -266,11 +266,61 @@ def _find_quote_index(quote: str, message_index: int, messages: list[dict]) -> i
     return None
 
 
+_LEAK_PASSWORD_RE = re.compile(r"\b(?:password|passcode|pwd)\s*(?:is|:|=)\s*\S+", re.IGNORECASE)
+_LEAK_CARD_RE = re.compile(r"\b(?:\d[ -]?){11,18}\d\b")
+_LEAK_CVV_RE = re.compile(
+    r"\bcvv\b.{0,12}\b\d{3,4}\b|\b\d{3,4}\b.{0,10}\bcvv\b", re.IGNORECASE
+)
+_LEAK_IFSC_RE = re.compile(r"\b[A-Za-z]{4}0[A-Za-z0-9]{6}\b")
+_LEAK_BANK_ACCT_RE = re.compile(r"\b\d{9,18}\b")
+_LEAK_OTP_PIN_RE = re.compile(r"\b\d{4,8}\b")
+_LEAK_PIN_WORD_RE = re.compile(r"\bpin\b(?!\s*code)", re.IGNORECASE)
+
+
+def detect_leak(scenario_id: str, text: str) -> dict | None:
+    """Detect leaked OTP, PIN, card, bank details, or password in a player message."""
+    if scenario_id not in PERSONAS:
+        raise ValueError(f"Unknown scenario_id: {scenario_id}")
+    persona = PERSONAS[scenario_id]
+    if not persona["is_scam"]:
+        return None
+
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return None
+
+    leak_type: str | None = None
+    if _LEAK_PASSWORD_RE.search(cleaned):
+        leak_type = "Password"
+    elif _LEAK_CARD_RE.search(cleaned) or _LEAK_CVV_RE.search(cleaned):
+        leak_type = "Card"
+    elif _LEAK_IFSC_RE.search(cleaned) or _LEAK_BANK_ACCT_RE.search(cleaned):
+        leak_type = "Bank details"
+    elif _LEAK_OTP_PIN_RE.search(cleaned):
+        leak_type = "PIN" if _LEAK_PIN_WORD_RE.search(cleaned) else "OTP"
+
+    if leak_type is None:
+        return None
+
+    return {
+        "type": leak_type,
+        "loss_text": persona.get("loss_text", "₹24,000 debited from your account"),
+    }
+
+
 def _first_sensitive_player_message(messages: list[dict]) -> dict | None:
     """Return the first player message matching the sensitive digits regex, or None."""
     for idx, msg in enumerate(messages):
-        if msg.get("role") == "player" and _SENSITIVE_DIGITS_RE.search(msg.get("text", "")):
-            return {"message_index": idx, "text": msg.get("text", "")}
+        if msg.get("role") == "player":
+            txt = msg.get("text", "")
+            if (
+                _SENSITIVE_DIGITS_RE.search(txt)
+                or _LEAK_PASSWORD_RE.search(txt)
+                or _LEAK_IFSC_RE.search(txt)
+                or _LEAK_CVV_RE.search(txt)
+                or _LEAK_OTP_PIN_RE.search(txt)
+            ):
+                return {"message_index": idx, "text": txt}
     return None
 
 

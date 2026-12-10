@@ -321,6 +321,17 @@
               </div>
             </div>
 
+            <!-- Leak Game Over Overlay -->
+            <div id="leak-overlay" class="leak-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="leak-title">
+              <div class="leak-card">
+                <div class="leak-badge">ALERT • DEBITED</div>
+                <h2 id="leak-title" class="leak-title">You fell for it</h2>
+                <p id="leak-loss-text" class="leak-loss-text"></p>
+                <p id="leak-type-text" class="leak-type-text"></p>
+                <p class="leak-tap-hint">Tap to view analysis...</p>
+              </div>
+            </div>
+
             <form id="reply-form" class="row chat-composer" novalidate>
               <input
                 id="reply-input"

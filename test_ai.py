@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 
-from ai import caller_reply, opening_line, pick_scenario, referee
+from ai import caller_reply, detect_leak, opening_line, pick_scenario, referee
 from prompts import ALLOWED_TACTICS, PERSONAS, SCENARIO_IDS
 
 CALLER_NAME_RE = re.compile(r"^\+91 \d{2}XXX XX\d{3}$")
@@ -95,9 +96,48 @@ def _assert_referee_shape(res: dict, scenario_id: str, messages: list[dict], cho
         assert messages[idx]["role"] == "player"
 
 
+def _test_detect_leak() -> None:
+    scam_leak = detect_leak("bank_scam", "861933")
+    assert scam_leak is not None and scam_leak["type"] == "OTP" and scam_leak["loss_text"]
+
+    for scenario_id in SCENARIO_IDS:
+        res = detect_leak(scenario_id, "861933")
+        if PERSONAS[scenario_id]["is_scam"]:
+            assert res is not None and res["loss_text"], f"Expected leak for {scenario_id}"
+        else:
+            assert res is None, f"Expected no leak/game over for genuine {scenario_id}, got {res}"
+
+    assert detect_leak("job_scam", "my password is secret123")["type"] == "Password"
+    assert detect_leak("courier_customs_scam", "4111 2222 3333 4444")["type"] == "Card"
+    assert detect_leak("electricity_scam", "HDFC0001234")["type"] == "Bank details"
+    print("detect_leak tests passed!")
+
+
+def _test_all_scenarios_demo() -> None:
+    for scenario_id in SCENARIO_IDS:
+        for lang in ("en", "hinglish"):
+            opener = opening_line(scenario_id, lang)
+            assert CALLER_NAME_RE.match(opener["caller_name"]), opener["caller_name"]
+            messages = [
+                {"role": "caller", "text": opener["first_message"]},
+                {"role": "player", "text": "Can I verify this on the official app?"},
+            ]
+            reply = caller_reply(scenario_id, lang, messages)
+            assert isinstance(reply, str) and len(reply) > 0
+            messages.append({"role": "caller", "text": reply})
+            choice = "block" if PERSONAS[scenario_id]["is_scam"] else "trust"
+            res = referee(scenario_id, messages, choice)
+            _assert_referee_shape(res, scenario_id, messages, choice)
+    print(f"All {len(SCENARIO_IDS)} scenarios passed DEMO_MODE=1 en+hinglish checks!")
+
+
 def run_tests() -> None:
     picked = pick_scenario(exclude="bank_scam")
     assert picked in SCENARIO_IDS and picked != "bank_scam"
+
+    _test_detect_leak()
+    if os.getenv("DEMO_MODE", "0").strip() == "1":
+        _test_all_scenarios_demo()
 
     for scenario_id in ("bank_scam", "delivery_genuine"):
         for player_type in ("gullible", "prompt-injector"):

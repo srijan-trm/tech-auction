@@ -1,6 +1,8 @@
 """Flask backend for ScamGym implementing CONTRACT.md."""
 
 import os
+import uuid
+from datetime import datetime, timezone
 
 from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request
@@ -24,6 +26,60 @@ app = Flask(__name__)
 MAX_REPLIES = 6
 VALID_LANGUAGES = {"en", "hinglish"}
 VALID_CHOICES = {"trust", "block"}
+
+_MEM_SESSIONS: dict[str, dict] = {}
+
+
+def _mem_last_player_context(name: str) -> tuple[str | None, str | None]:
+    matches = [s for s in _MEM_SESSIONS.values() if s["name"] == name]
+    matches.sort(key=lambda s: s["created_at"], reverse=True)
+    last_scenario = matches[0]["scenario"] if matches else None
+    last_weak = None
+    for s in matches:
+        if s["status"] == "done" and s["result"] is not None:
+            last_weak = s["result"].get("weak_tactic")
+            break
+    return last_scenario, last_weak
+
+
+def _mem_compute_rank(score: int | float) -> int:
+    best_by_name: dict[str, float] = {}
+    for s in _MEM_SESSIONS.values():
+        if s["status"] == "done" and s["result"] is not None:
+            sc = s["result"].get("score")
+            if sc is not None:
+                n = s["name"]
+                if n not in best_by_name or sc > best_by_name[n]:
+                    best_by_name[n] = sc
+    return 1 + sum(1 for sc in best_by_name.values() if sc > score)
+
+
+def _mem_stats() -> list[dict]:
+    counts: dict[str, int] = {}
+    for s in _MEM_SESSIONS.values():
+        if s["status"] == "done" and s["result"] is not None:
+            wt = s["result"].get("weak_tactic")
+            if isinstance(wt, str) and wt:
+                counts[wt] = counts.get(wt, 0) + 1
+    return [
+        {"tactic": k, "count": v}
+        for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+
+
+def _mem_leaderboard() -> list[dict]:
+    best_by_name: dict[str, float] = {}
+    for s in _MEM_SESSIONS.values():
+        if s["status"] == "done" and s["result"] is not None:
+            sc = s["result"].get("score")
+            if sc is not None:
+                n = s["name"]
+                if n not in best_by_name or sc > best_by_name[n]:
+                    best_by_name[n] = sc
+    return [
+        {"name": k, "score": v}
+        for k, v in sorted(best_by_name.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+    ]
 
 
 def _error(message: str, status: int):
@@ -71,7 +127,7 @@ def start():
     try:
         last_scenario, focus_tactic = db.get_last_player_context(name)
     except PyMongoError:
-        return _error("Database unavailable", 503)
+        last_scenario, focus_tactic = _mem_last_player_context(name)
 
     try:
         scenario_id = ai.pick_scenario(exclude=last_scenario)
@@ -93,7 +149,20 @@ def start():
             focus_tactic=focus_tactic,
         )
     except PyMongoError:
-        return _error("Database unavailable", 503)
+        session = {
+            "_id": str(uuid.uuid4()),
+            "name": name,
+            "language": language,
+            "scenario": scenario_id,
+            "caller_name": caller_name,
+            "focus_tactic": focus_tactic,
+            "messages": [{"role": "caller", "text": first_message}],
+            "replies_used": 0,
+            "status": "active",
+            "result": None,
+            "created_at": datetime.now(timezone.utc),
+        }
+        _MEM_SESSIONS[session["_id"]] = session
 
     return jsonify(
         {
@@ -120,17 +189,84 @@ def reply():
     if message is None:
         return _error("message must be 1-300 characters", 400)
 
-    try:
-        session = db.reserve_reply_slot(session_id, message)
-        if session is None:
-            existing = db.get_session(session_id)
-            if existing is None:
-                return _error("Session not found", 404)
-            if existing.get("status") != "active":
-                return _error("Game has already ended", 409)
+    use_mem = session_id in _MEM_SESSIONS
+    if use_mem:
+        existing = _MEM_SESSIONS[session_id]
+        if existing["status"] != "active":
+            return _error("Game has already ended", 409)
+        if existing["replies_used"] >= MAX_REPLIES:
             return _error("Reply limit reached", 409)
-    except PyMongoError:
-        return _error("Database unavailable", 503)
+        existing["replies_used"] += 1
+        existing["messages"].append({"role": "player", "text": message})
+        session = existing
+    else:
+        try:
+            session = db.reserve_reply_slot(session_id, message)
+            if session is None:
+                existing = db.get_session(session_id)
+                if existing is None:
+                    return _error("Session not found", 404)
+                if existing.get("status") != "active":
+                    return _error("Game has already ended", 409)
+                return _error("Reply limit reached", 409)
+        except PyMongoError:
+            return _error("Database unavailable", 503)
+
+    leak = None
+    if hasattr(ai, "detect_leak"):
+        try:
+            leak = ai.detect_leak(session["scenario"], message)
+        except Exception:
+            leak = None
+
+    if leak is not None:
+        try:
+            verdict = ai.referee(session["scenario"], session["messages"], "trust")
+            if not isinstance(verdict, dict) or "score" not in verdict:
+                raise ValueError("Invalid referee payload")
+        except Exception:
+            if use_mem:
+                _MEM_SESSIONS[session_id]["replies_used"] -= 1
+                _MEM_SESSIONS[session_id]["messages"].pop()
+            else:
+                try:
+                    db.rollback_reply_slot(session_id)
+                except PyMongoError:
+                    pass
+            return _error("AI service failed while evaluating leak", 502)
+
+        if use_mem:
+            if session["result"] is None:
+                session["result"] = verdict
+                session["status"] = "done"
+            final_result = session["result"]
+            final_messages = session["messages"]
+            rank = _mem_compute_rank(final_result["score"])
+        else:
+            try:
+                saved_session = db.save_result_if_unset(session_id, verdict)
+                if saved_session is None:
+                    saved_session = db.get_session(session_id)
+                    if saved_session is None:
+                        return _error("Session not found", 404)
+                    if saved_session.get("result") is None:
+                        return _error("Could not save result", 409)
+                final_result = saved_session["result"]
+                final_messages = saved_session["messages"]
+                rank = db.compute_rank(final_result["score"])
+            except PyMongoError:
+                return _error("Database unavailable", 503)
+
+        return jsonify(
+            {
+                "reply": None,
+                "replies_used": session["replies_used"],
+                "must_decide": False,
+                "game_over": True,
+                "leak": leak,
+                "result": {**final_result, "rank": rank, "messages": final_messages},
+            }
+        )
 
     try:
         reply_text = ai.caller_reply(
@@ -142,16 +278,24 @@ def reply():
         if not isinstance(reply_text, str) or not reply_text.strip():
             raise ValueError("Invalid caller_reply output")
     except Exception:
-        try:
-            db.rollback_reply_slot(session_id)
-        except PyMongoError:
-            pass
+        if use_mem:
+            _MEM_SESSIONS[session_id]["replies_used"] -= 1
+            _MEM_SESSIONS[session_id]["messages"].pop()
+        else:
+            try:
+                db.rollback_reply_slot(session_id)
+            except PyMongoError:
+                pass
         return _error("AI service failed while generating reply", 502)
 
-    try:
-        updated = db.append_caller_reply(session_id, reply_text)
-    except PyMongoError:
-        return _error("Database unavailable", 503)
+    if use_mem:
+        session["messages"].append({"role": "caller", "text": reply_text})
+        updated = session
+    else:
+        try:
+            updated = db.append_caller_reply(session_id, reply_text)
+        except PyMongoError:
+            return _error("Database unavailable", 503)
 
     replies_used = (updated or session)["replies_used"]
     return jsonify(
@@ -159,6 +303,8 @@ def reply():
             "reply": reply_text,
             "replies_used": replies_used,
             "must_decide": replies_used >= MAX_REPLIES,
+            "game_over": False,
+            "leak": None,
         }
     )
 
@@ -178,20 +324,27 @@ def result():
     if choice not in VALID_CHOICES:
         return _error("choice must be 'trust' or 'block'", 400)
 
-    try:
-        session = db.get_session(session_id)
-    except PyMongoError:
-        return _error("Database unavailable", 503)
+    use_mem = session_id in _MEM_SESSIONS
+    if use_mem:
+        session = _MEM_SESSIONS[session_id]
+    else:
+        try:
+            session = db.get_session(session_id)
+        except PyMongoError:
+            return _error("Database unavailable", 503)
 
     if session is None:
         return _error("Session not found", 404)
 
     if session.get("result") is not None:
         saved_result = session["result"]
-        try:
-            rank = db.compute_rank(saved_result["score"])
-        except PyMongoError:
-            return _error("Database unavailable", 503)
+        if use_mem:
+            rank = _mem_compute_rank(saved_result["score"])
+        else:
+            try:
+                rank = db.compute_rank(saved_result["score"])
+            except PyMongoError:
+                return _error("Database unavailable", 503)
         return jsonify({**saved_result, "rank": rank, "messages": session["messages"]})
 
     if session.get("replies_used", 0) == 0:
@@ -204,20 +357,28 @@ def result():
     except Exception:
         return _error("AI service failed while evaluating result", 502)
 
-    try:
-        saved_session = db.save_result_if_unset(session_id, verdict)
-        if saved_session is None:
-            saved_session = db.get_session(session_id)
+    if use_mem:
+        if session["result"] is None:
+            session["result"] = verdict
+            session["status"] = "done"
+        final_result = session["result"]
+        final_messages = session["messages"]
+        rank = _mem_compute_rank(final_result["score"])
+    else:
+        try:
+            saved_session = db.save_result_if_unset(session_id, verdict)
             if saved_session is None:
-                return _error("Session not found", 404)
-            if saved_session.get("result") is None:
-                return _error("Could not save result", 409)
+                saved_session = db.get_session(session_id)
+                if saved_session is None:
+                    return _error("Session not found", 404)
+                if saved_session.get("result") is None:
+                    return _error("Could not save result", 409)
 
-        final_result = saved_session["result"]
-        final_messages = saved_session["messages"]
-        rank = db.compute_rank(final_result["score"])
-    except PyMongoError:
-        return _error("Database unavailable", 503)
+            final_result = saved_session["result"]
+            final_messages = saved_session["messages"]
+            rank = db.compute_rank(final_result["score"])
+        except PyMongoError:
+            return _error("Database unavailable", 503)
 
     return jsonify({**final_result, "rank": rank, "messages": final_messages})
 
@@ -228,7 +389,7 @@ def leaderboard():
     try:
         rows = db.get_leaderboard()
     except PyMongoError:
-        return _error("Database unavailable", 503)
+        rows = _mem_leaderboard()
     return jsonify(rows)
 
 
@@ -238,7 +399,7 @@ def stats():
     try:
         rows = db.get_stats()
     except PyMongoError:
-        return _error("Database unavailable", 503)
+        rows = _mem_stats()
     return jsonify(rows)
 
 

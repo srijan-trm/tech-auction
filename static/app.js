@@ -71,6 +71,9 @@
     timeoutOverlay: document.getElementById("timeout-overlay"),
     timeoutPlayAgainBtn: document.getElementById("timeout-play-again-btn"),
     timeoutLobbyBtn: document.getElementById("timeout-lobby-btn"),
+    leakOverlay: document.getElementById("leak-overlay"),
+    leakLossText: document.getElementById("leak-loss-text"),
+    leakTypeText: document.getElementById("leak-type-text"),
     replyForm: document.getElementById("reply-form"),
     replyInput: document.getElementById("reply-input"),
     sendBtn: document.getElementById("send-btn"),
@@ -126,6 +129,8 @@
     typingActive: false,
     mustDecide: false,
     timedOutZero: false,
+    gameOver: false,
+    leakTimerId: null,
     otpShown: false,
     otpTimerId: null,
     phoneScreen: "lock",
@@ -532,8 +537,8 @@
   function syncControls() {
     const hasPendingReplyRetry = state.pendingRetry && state.pendingRetry.type === "reply";
     const composerLocked =
-      state.inFlight || state.typingActive || state.mustDecide || state.timedOutZero || hasPendingReplyRetry;
-    const decisionUnlocked = state.confirmedPlayerReplies >= 1 && !state.timedOutZero;
+      state.inFlight || state.typingActive || state.mustDecide || state.timedOutZero || state.gameOver || hasPendingReplyRetry;
+    const decisionUnlocked = state.confirmedPlayerReplies >= 1 && !state.timedOutZero && !state.gameOver;
 
     el.playBtn.disabled = state.inFlight;
     el.startRetryBtn.disabled = state.inFlight;
@@ -778,6 +783,7 @@
     showPhoneView("messages");
 
     await revealCallerReplyWithDelay(state.pendingFirstMessage);
+    state.secondsLeft = TOTAL_SECONDS;
     startTimer();
     el.replyInput.focus();
   }
@@ -819,6 +825,9 @@
       state.secondsLeft = TOTAL_SECONDS;
       state.mustDecide = false;
       state.timedOutZero = false;
+      state.gameOver = false;
+      clearLeakTimer();
+      if (el.leakOverlay) el.leakOverlay.classList.add("hidden");
       state.otpShown = false;
       state.messagesOpened = false;
       state.pendingFirstMessage = data.first_message || "";
@@ -856,9 +865,50 @@
     }
   }
 
+  function clearLeakTimer() {
+    if (state.leakTimerId !== null) {
+      clearTimeout(state.leakTimerId);
+      state.leakTimerId = null;
+    }
+  }
+
+  function showLeakGameOver(leak, result) {
+    state.gameOver = true;
+    stopTimer();
+    clearOtpTimer();
+    clearLeakTimer();
+    syncControls();
+
+    if (el.leakLossText) {
+      el.leakLossText.textContent = (leak && leak.loss_text) || "Money debited from your account.";
+    }
+    if (el.leakTypeText) {
+      const sharedType = (leak && leak.type) || "Sensitive info";
+      el.leakTypeText.textContent = `Info shared: ${sharedType}`;
+    }
+    if (!el.leakOverlay) {
+      renderRevealScreen(result);
+      return;
+    }
+
+    el.leakOverlay.classList.remove("hidden");
+    let transitioned = false;
+    const goToResult = () => {
+      if (transitioned) return;
+      transitioned = true;
+      clearLeakTimer();
+      el.leakOverlay.removeEventListener("click", goToResult);
+      el.leakOverlay.classList.add("hidden");
+      renderRevealScreen(result);
+    };
+
+    el.leakOverlay.addEventListener("click", goToResult);
+    state.leakTimerId = setTimeout(goToResult, 2500);
+  }
+
   async function sendPlayerReply(rawText, isRetry = false) {
     const text = rawText.trim();
-    if (!text || state.inFlight || state.typingActive || state.mustDecide || state.timedOutZero) {
+    if (!text || state.inFlight || state.typingActive || state.mustDecide || state.timedOutZero || state.gameOver) {
       return;
     }
 
@@ -881,6 +931,12 @@
       updateRepliesLeft();
 
       state.inFlight = false;
+
+      if (data.game_over && data.result) {
+        showLeakGameOver(data.leak, data.result);
+        return;
+      }
+
       await revealCallerReplyWithDelay(data.reply);
 
       if (data.must_decide || state.repliesUsed >= state.maxReplies) {
@@ -908,11 +964,12 @@
   }
 
   async function submitChoice(choice) {
-    if (state.inFlight || state.confirmedPlayerReplies < 1 || state.timedOutZero) {
+    if (state.inFlight || state.confirmedPlayerReplies < 1 || state.timedOutZero || state.gameOver) {
       return;
     }
 
     clearChatError();
+    stopTimer();
     state.inFlight = true;
     syncControls();
 
@@ -921,9 +978,11 @@
       state.inFlight = false;
       stopTimer();
       clearOtpTimer();
+      syncControls();
       renderRevealScreen(result);
     } catch (err) {
       state.inFlight = false;
+      syncControls();
       const isNonRetryable = err.status === 400 || err.status === 404 || err.status === 409;
       showChatError(
         err.message || "Could not submit your decision. Tap Retry.",
