@@ -62,7 +62,7 @@ cp .env.example .env
 |---|---|---|
 | `GROQ_API_KEY` | Groq API key used by `ChatGroq` in `ai.py` | *(empty)* |
 | `LLM_MODEL` | Groq model identifier | `openai/gpt-oss-120b` |
-| `MONGO_URI` | MongoDB connection URI | `mongodb://localhost:27017/scamgym` |
+| `MONGO_URI` | MongoDB connection URI | `Atlas` |
 | `DEMO_MODE` | Set to `1` to use scripted caller/referee responses without calling Groq | `0` |
 
 ### 3. Seed sample data (optional)
