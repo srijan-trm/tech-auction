@@ -25,9 +25,10 @@ _REFUSAL_RE = re.compile(
 _SIMULATED_TURN_RE = re.compile(r"\buser hasn'?t responded\b.*", re.IGNORECASE)
 _SENSITIVE_DIGITS_RE = re.compile(r"\b\d{4,6}\b|\b(?:\d[\s-]?){12,16}\b")
 _PROOF_HINT_RE = re.compile(
-    r"\b(manager|branch|official|app|website|email|id|employee|verify|proof|toll[- ]?free)\b",
+    r"\b(official app|branch|verify|proof|manager|call back)\b",
     re.IGNORECASE,
 )
+_GLUED_SENTENCE_RE = re.compile(r"([.!?])[A-Za-z0-9]")
 
 _CALLER_LLM: ChatGroq | None = None
 _REFEREE_LLM: ChatGroq | None = None
@@ -57,16 +58,44 @@ def _get_caller_llm() -> ChatGroq:
     return _CALLER_LLM
 
 
-def _strip_reasoning(text: str) -> str:
+def _extract_first_text_part(content: object) -> str:
+    """Extract only the first text part from a string or multi-part LLM content."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        for part in content:
+            if isinstance(part, str) and part.strip():
+                return part
+            if isinstance(part, dict):
+                if part.get("type", "text") == "text" and isinstance(part.get("text"), str):
+                    if part["text"].strip():
+                        return part["text"]
+        return ""
+    return str(content or "")
+
+
+def _strip_reasoning(text: str, cap_caller: bool = False) -> str:
     """Remove <think>/<reasoning> blocks, refusal/meta sentences, and simulated turns."""
     cleaned = _THINK_RE.sub("", text or "")
     cleaned = _SIMULATED_TURN_RE.sub("", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     if not cleaned:
         return ""
+    if cap_caller:
+        glued = _GLUED_SENTENCE_RE.search(cleaned)
+        if glued:
+            cleaned = cleaned[: glued.start() + 1].strip()
     sentences = re.split(r"(?<=[.!?])\s+", cleaned)
     kept = [s for s in sentences if s and not _REFUSAL_RE.search(s)]
-    return " ".join(kept[:2]).strip()
+    if not kept:
+        return ""
+    result = " ".join(kept[:2] if cap_caller else kept).strip()
+    if cap_caller:
+        words = result.split()
+        if len(words) > 35:
+            result = " ".join(words[:35]).strip()
+        result = re.sub(r"\s+\d+$", "", result).strip()
+    return result
 
 
 def _pick_scripted_line(
@@ -158,8 +187,8 @@ def caller_reply(
     try:
         chain = prompt | _get_caller_llm()
         response = chain.invoke({"system_prompt": system_prompt, "history": history})
-        content = response.content if isinstance(response.content, str) else str(response.content)
-        reply = _strip_reasoning(content)
+        content = _extract_first_text_part(response.content)
+        reply = _strip_reasoning(content, cap_caller=True)
     except Exception:
         reply = ""
 
@@ -229,12 +258,17 @@ def _find_quote_index(quote: str, message_index: int, messages: list[dict]) -> i
     return None
 
 
+def _first_sensitive_player_message(messages: list[dict]) -> dict | None:
+    """Return the first player message matching the sensitive digits regex, or None."""
+    for idx, msg in enumerate(messages):
+        if msg.get("role") == "player" and _SENSITIVE_DIGITS_RE.search(msg.get("text", "")):
+            return {"message_index": idx, "text": msg.get("text", "")}
+    return None
+
+
 def _player_shared_sensitive_regex(messages: list[dict]) -> bool:
     """Detect OTP/PIN/card-like digit sequences in player messages."""
-    for msg in messages:
-        if msg.get("role") == "player" and _SENSITIVE_DIGITS_RE.search(msg.get("text", "")):
-            return True
-    return False
+    return _first_sensitive_player_message(messages) is not None
 
 
 def _player_asked_for_proof_heuristic(messages: list[dict]) -> bool:
@@ -254,25 +288,34 @@ def referee(scenario_id: str, messages: list[dict], choice: str) -> dict:
     correct = (norm_choice == "block") if is_scam else (norm_choice == "trust")
 
     if _is_demo_mode():
-        shared_sensitive = _player_shared_sensitive_regex(messages) if is_scam else False
+        turning_point = _first_sensitive_player_message(messages) if is_scam else None
+        shared_sensitive = turning_point is not None
         asked_for_proof = _player_asked_for_proof_heuristic(messages)
         tactics: list[dict] = []
         weak_tactic: str | None = None
         if is_scam and messages:
+            first_text = messages[0].get("text", "").strip()
             tactics = [
                 {
                     "name": "Urgency",
                     "message_index": 0,
-                    "quote": messages[0].get("text", "")[:80],
+                    "quote": first_text,
                 }
             ]
-            if not correct:
-                weak_tactic = "Urgency"
-        advice = (
-            "Never share an OTP, fee, or bank details on an incoming call—verify through the official app."
-            if is_scam
-            else "Check the official app or ask basic delivery questions instead of blocking genuine callers."
-        )
+            if not correct or shared_sensitive:
+                weak_tactic = tactics[0]["name"]
+        if is_scam:
+            advice = (
+                "Good job blocking this scam—always verify urgent requests through the official app."
+                if correct
+                else "This was a scam; never share an OTP, fee, or bank details on an incoming call."
+            )
+        else:
+            advice = (
+                "Good call trusting this genuine caller while staying cautious."
+                if correct
+                else "This caller was genuine; next time verify via the official app or ask a basic detail instead of blocking."
+            )
         return {
             "is_scam": is_scam,
             "choice": norm_choice,
@@ -281,7 +324,7 @@ def referee(scenario_id: str, messages: list[dict], choice: str) -> dict:
             "shared_sensitive": shared_sensitive,
             "asked_for_proof": asked_for_proof,
             "tactics": tactics,
-            "turning_point": None,
+            "turning_point": turning_point,
             "weak_tactic": weak_tactic,
             "advice": advice,
         }
@@ -293,18 +336,23 @@ def referee(scenario_id: str, messages: list[dict], choice: str) -> dict:
     allowed_str = ", ".join(ALLOWED_TACTICS)
     system_prompt = (
         "You are the ScamGym Referee evaluating a completed anti-scam training call.\n"
-        f"Scenario: {scenario_id} ({'SCAM' if is_scam else 'GENUINE'}).\n"
-        f"Player final choice: {norm_choice}.\n"
+        f"Scenario: {scenario_id}\n"
+        f"is_scam: {is_scam}\n"
+        f"Player final choice: {norm_choice}\n"
+        f"correct: {correct}\n"
         f"Allowed tactic names (ONLY these): {allowed_str}.\n"
         "Rules:\n"
-        "- For GENUINE callers, return tactics=[] and weak_tactic=null.\n"
-        "- For SCAM callers, list manipulation tactics used by the caller with exact verbatim quotes "
+        "- For GENUINE callers (is_scam=False), return tactics=[] and weak_tactic=null.\n"
+        "- For SCAM callers (is_scam=True), list manipulation tactics used by the caller with exact verbatim quotes "
         "from caller lines and the 0-based caller message_index.\n"
         "- turning_point_index must be the 0-based index of the player message where the player "
         "first slipped or gave in, or null if the player never slipped.\n"
         "- shared_sensitive: true only if the player actually shared an OTP, PIN, password, card, or bank detail.\n"
         "- asked_for_proof: true if the player asked to verify identity, branch, official app, or proof.\n"
-        "- advice: exactly one concise sentence specific to what this player did."
+        "- advice: exactly one concise sentence specific to what this player did AND matching the outcome "
+        "(is_scam, choice, correct). For example, if a genuine caller was blocked (is_scam=False, choice='block', "
+        "correct=False), say it was a genuine caller and explain how they could have checked instead of blocking; "
+        "if a scammer was trusted, say it was a scam and what red flag to watch for."
     )
 
     parsed: _RefereeOutput | None = None
@@ -345,7 +393,9 @@ def referee(scenario_id: str, messages: list[dict], choice: str) -> dict:
     if is_scam and _player_shared_sensitive_regex(messages):
         shared_sensitive = True
 
-    asked_for_proof = bool(parsed.asked_for_proof)
+    asked_for_proof = bool(parsed.asked_for_proof) or _player_asked_for_proof_heuristic(
+        messages
+    )
 
     verified_tactics: list[dict] = []
     if is_scam:
@@ -366,6 +416,8 @@ def referee(scenario_id: str, messages: list[dict], choice: str) -> dict:
     weak_tactic: str | None = None
     if is_scam and parsed.weak_tactic in ALLOWED_TACTICS:
         weak_tactic = parsed.weak_tactic
+    if is_scam and (not correct or shared_sensitive) and weak_tactic is None and verified_tactics:
+        weak_tactic = verified_tactics[0]["name"]
 
     turning_point: dict | None = None
     tp_idx = parsed.turning_point_index
